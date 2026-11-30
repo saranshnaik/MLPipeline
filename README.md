@@ -1,6 +1,18 @@
 # Telco Customer Churn Predictor
 
-## About
+An end-to-end ML pipeline that trains, tracks, registers and serves a customer-churn model through a FastAPI service and a Next.js dashboard.
+
+[![CI](https://github.com/saranshnaik/MLPipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/saranshnaik/MLPipeline/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![Next.js](https://img.shields.io/badge/UI-Next.js-black)
+![Docker](https://img.shields.io/badge/docker-API%20image-2496ED)
+
+## Demo
+
+N/A: no screenshot is committed yet. The dashboard shows predictions from the champion model; the API is documented under *API reference* below.
+
+## Problem
 
 An end-to-end machine learning pipeline that:
 
@@ -13,8 +25,6 @@ An end-to-end machine learning pipeline that:
 * deploys on a completely free stack
 
 The system is built around the Telco Customer Churn dataset (7,043 customers, 19 input features) and uses a scikit-learn pipeline with a logistic regression classifier. The API loads its model from the registry at startup, so shipping a new model does not require rebuilding the image.
-
----
 
 ## Features
 
@@ -40,11 +50,9 @@ POST /predict
 Next.js dashboard
 ```
 
----
+### Current capabilities
 
-## Current Capabilities
-
-### Training & Experiment Tracking
+#### Training & Experiment Tracking
 
 * Reproducible training script converted from the original notebook
 * Identical preprocessing and split as the notebook (80/20 stratified, seed 80)
@@ -54,14 +62,14 @@ Next.js dashboard
 * Automatic comparison against the current champion
 * Optional Render deploy hook after promotion
 
-### Model Registry
+#### Model Registry
 
 * Models registered as `telco-churn`
 * `@champion` alias marks the production version
 * Promotion only when test ROC-AUC improves (or forced with `--promote`)
 * Safe `skops` model serialization instead of pickle
 
-### Prediction API
+#### Prediction API
 
 * `POST /predict` returns class, churn flag and churn probability
 * `GET /model-info` returns the live model name, version and run id
@@ -71,7 +79,7 @@ Next.js dashboard
 * Fail-fast startup if the model cannot be loaded
 * CORS origins configured through environment variables
 
-### Dashboard
+#### Dashboard
 
 * Quick-start example customers (new, mid-term and loyal)
 * Yes/No toggles and dropdowns for every categorical field
@@ -85,32 +93,128 @@ Next.js dashboard
 * Slow-start notice when the first request takes longer than 5 seconds
 * Live model version shown in the footer
 
-### Quality & Delivery
+#### Quality & Delivery
 
 * 37 backend tests that run fully offline
 * GitHub Actions CI for backend tests, frontend lint and production build
 * Docker image that does not contain the model or any secrets
 * Render blueprint for one-click backend deployment
 
----
+### API reference
 
-## Model Results
+| Method | Endpoint      | Description                                       |
+| ------ | ------------- | ------------------------------------------------- |
+| GET    | `/`           | Service banner                                    |
+| GET    | `/health`     | Service status and `model_loaded` flag            |
+| GET    | `/model-info` | Model source, name, version, run id and URI       |
+| POST   | `/predict`    | Churn prediction for one customer                 |
 
-Evaluated on the 1,409-customer hold-out set:
+Example
 
-| Metric    | Value  |
-| --------- | ------ |
-| Accuracy  | 0.8119 |
-| Precision | 0.6764 |
-| Recall    | 0.5588 |
-| F1 Score  | 0.6120 |
-| ROC-AUC   | 0.8537 |
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{
+    "gender": "Female", "SeniorCitizen": 0, "Partner": "Yes", "Dependents": "No",
+    "tenure": 1, "PhoneService": "No", "MultipleLines": "No phone service",
+    "InternetService": "DSL", "OnlineSecurity": "No", "OnlineBackup": "Yes",
+    "DeviceProtection": "No", "TechSupport": "No", "StreamingTV": "No",
+    "StreamingMovies": "No", "Contract": "Month-to-month", "PaperlessBilling": "Yes",
+    "PaymentMethod": "Electronic check", "MonthlyCharges": 29.85, "TotalCharges": 29.85
+  }'
+```
 
----
+Response
 
-## Tech Stack
+```json
+{
+  "prediction": 1,
+  "churn": true,
+  "churn_probability": 0.6475
+}
+```
 
-### Backend
+Invalid values (for example `"month-to-month"` instead of `"Month-to-month"`) return HTTP 422.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    DS["Telco dataset<br/>7,043 customers"] --> TR["train.py<br/>scikit-learn pipeline + logistic regression"]
+    TR --> ML[("MLflow on DagsHub<br/>experiments + Model Registry")]
+    ML -->|"champion alias"| API["FastAPI service<br/>loads model at startup"]
+    API --> UI["Next.js dashboard"]
+    GH["GitHub Actions<br/>tests, lint, build"] -.-> API
+    API -.-> RD["Render"]
+    UI -.-> VC["Vercel"]
+```
+
+The API loads its model from the registry at startup, so shipping a new model does not require rebuilding the image.
+
+### Deployment architecture
+
+```text
+GitHub (main)
+├── GitHub Actions   (tests, lint, build)
+├── Render           (FastAPI container, loads champion at startup)
+├── Vercel           (Next.js frontend)
+└── DagsHub          (MLflow tracking server and model registry)
+```
+
+### Deployment
+
+#### 1. Backend on Render
+
+* Create a Render account and choose **New → Blueprint**
+* Select this repository (Render reads `render.yaml`)
+* Set `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` (use a dedicated DagsHub token) and `ALLOWED_ORIGINS` in the dashboard
+* Check `https://<service>.onrender.com/model-info`
+
+#### 2. Frontend on Vercel
+
+* Import this repository
+* Set **Root Directory** to `frontend`
+* Set `NEXT_PUBLIC_API_URL` to the Render service URL (no trailing slash)
+
+#### 3. Connect Them
+
+Set `ALLOWED_ORIGINS` on Render to the Vercel URL, for example `https://your-app.vercel.app,http://localhost:3000`.
+
+#### Releasing A New Model
+
+Run `train.py`. If the new version has a higher ROC-AUC it becomes `@champion`. Restart the Render service (or trigger its deploy hook) so the API loads it.
+
+### Backend highlights
+
+* **Model Loader** — Resolves `models:/name@alias` to an exact version, loads it, and records the version and run id for `/model-info`.
+* **Validation** — Categorical fields are restricted to the categories seen in training, because the model's encoder would otherwise silently ignore unknown values and return a wrong prediction.
+* **Training** — One script handles tracking, registration and promotion, and reproduces the original notebook's model exactly.
+* **Security** — No secrets in the image or the repository, safe model serialization, and configurable CORS.
+
+### Frontend highlights
+
+* **Next.js App Router** architecture.
+* **Free-tier friendly** — wakes the API on load and explains slow first requests.
+* **Live model version** fetched from the API.
+* **Accessible status messages** for connection state, errors and results.
+
+### Model & registry
+
+Preprocessing and model
+
+* Numeric features (`SeniorCitizen`, `tenure`, `MonthlyCharges`, `TotalCharges`): median imputation and standard scaling
+* Categorical features (15 columns): most-frequent imputation and one-hot encoding
+* Classifier: Logistic Regression (`max_iter=1000`, `random_state=80`)
+
+Registry
+
+* Registered model: `telco-churn`
+* Production alias: `champion`
+* Hosted on DagsHub's free MLflow server
+
+## Tech stack
+
+#### Backend
 
 * FastAPI
 * Python 3.11
@@ -122,23 +226,37 @@ Evaluated on the 1,409-customer hold-out set:
 * pytest
 * Docker
 
-### Frontend
+#### Frontend
 
 * Next.js 16
 * React 19
 * TypeScript
 * TailwindCSS 4
 
-### Infrastructure (all free tier)
+#### Infrastructure (all free tier)
 
 * DagsHub (hosted MLflow tracking server and model registry)
 * Render (API hosting)
 * Vercel (frontend hosting)
 * GitHub Actions (CI)
 
----
+## Quickstart (Docker)
 
-## Running the Project
+The API image needs registry credentials, because the model is pulled from the MLflow registry at start-up (never baked in). Copy `backend/.env.example` to `backend/.env` first.
+
+Build and run the production image against the registry
+
+```bash
+docker build -t telco-churn-api backend
+docker run --rm -p 8000:8000 --env-file backend/.env \
+  -e MODEL_URI=models:/telco-churn@champion telco-churn-api
+```
+
+The image contains only the application code. The model is downloaded from the registry when the container starts, and `.env` is never copied into the image.
+
+## Local development (without Docker)
+
+
 
 ### Prerequisites
 
@@ -305,86 +423,19 @@ npm run dev
 
 * Frontend: `http://localhost:3000`
 
----
+### Configuration
 
-### Docker (Optional)
+| Variable                   | Where            | Purpose                                              |
+| -------------------------- | ---------------- | ---------------------------------------------------- |
+| `MODEL_URI`                | backend          | `models:/telco-churn@champion`, a version, or a path |
+| `MLFLOW_TRACKING_URI`      | backend, trainer | MLflow server address                                |
+| `MLFLOW_TRACKING_USERNAME` | backend, trainer | DagsHub username                                     |
+| `MLFLOW_TRACKING_PASSWORD` | backend, trainer | DagsHub access token                                 |
+| `ALLOWED_ORIGINS`          | backend          | Comma-separated browser origins allowed by CORS      |
+| `RENDER_DEPLOY_HOOK_URL`   | trainer          | Optional: restart the API after promotion            |
+| `NEXT_PUBLIC_API_URL`      | frontend         | Base URL of the API                                  |
 
-Build and run the production image against the registry
-
-```bash
-docker build -t telco-churn-api backend
-docker run --rm -p 8000:8000 --env-file backend/.env \
-  -e MODEL_URI=models:/telco-churn@champion telco-churn-api
-```
-
-The image contains only the application code. The model is downloaded from the registry when the container starts, and `.env` is never copied into the image.
-
----
-
-## API Reference
-
-| Method | Endpoint      | Description                                       |
-| ------ | ------------- | ------------------------------------------------- |
-| GET    | `/`           | Service banner                                    |
-| GET    | `/health`     | Service status and `model_loaded` flag            |
-| GET    | `/model-info` | Model source, name, version, run id and URI       |
-| POST   | `/predict`    | Churn prediction for one customer                 |
-
-Example
-
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "gender": "Female", "SeniorCitizen": 0, "Partner": "Yes", "Dependents": "No",
-    "tenure": 1, "PhoneService": "No", "MultipleLines": "No phone service",
-    "InternetService": "DSL", "OnlineSecurity": "No", "OnlineBackup": "Yes",
-    "DeviceProtection": "No", "TechSupport": "No", "StreamingTV": "No",
-    "StreamingMovies": "No", "Contract": "Month-to-month", "PaperlessBilling": "Yes",
-    "PaymentMethod": "Electronic check", "MonthlyCharges": 29.85, "TotalCharges": 29.85
-  }'
-```
-
-Response
-
-```json
-{
-  "prediction": 1,
-  "churn": true,
-  "churn_probability": 0.6475
-}
-```
-
-Invalid values (for example `"month-to-month"` instead of `"Month-to-month"`) return HTTP 422.
-
----
-
-## Deployment
-
-### 1. Backend on Render
-
-* Create a Render account and choose **New → Blueprint**
-* Select this repository (Render reads `render.yaml`)
-* Set `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` (use a dedicated DagsHub token) and `ALLOWED_ORIGINS` in the dashboard
-* Check `https://<service>.onrender.com/model-info`
-
-### 2. Frontend on Vercel
-
-* Import this repository
-* Set **Root Directory** to `frontend`
-* Set `NEXT_PUBLIC_API_URL` to the Render service URL (no trailing slash)
-
-### 3. Connect Them
-
-Set `ALLOWED_ORIGINS` on Render to the Vercel URL, for example `https://your-app.vercel.app,http://localhost:3000`.
-
-### Releasing A New Model
-
-Run `train.py`. If the new version has a higher ROC-AUC it becomes `@champion`. Restart the Render service (or trigger its deploy hook) so the API loads it.
-
----
-
-## Project Structure
+## Project structure
 
 ```text
 backend/
@@ -427,69 +478,21 @@ frontend/
 render.yaml                # Render blueprint for the API
 ```
 
----
+## Results / metrics
 
-## Backend Highlights
+Evaluated on the 1,409-customer hold-out set:
 
-* **Model Loader** — Resolves `models:/name@alias` to an exact version, loads it, and records the version and run id for `/model-info`.
-* **Validation** — Categorical fields are restricted to the categories seen in training, because the model's encoder would otherwise silently ignore unknown values and return a wrong prediction.
-* **Training** — One script handles tracking, registration and promotion, and reproduces the original notebook's model exactly.
-* **Security** — No secrets in the image or the repository, safe model serialization, and configurable CORS.
+| Metric    | Value  |
+| --------- | ------ |
+| Accuracy  | 0.8119 |
+| Precision | 0.6764 |
+| Recall    | 0.5588 |
+| F1 Score  | 0.6120 |
+| ROC-AUC   | 0.8537 |
 
----
+## Limitations & roadmap
 
-## Frontend Highlights
-
-* **Next.js App Router** architecture.
-* **Free-tier friendly** — wakes the API on load and explains slow first requests.
-* **Live model version** fetched from the API.
-* **Accessible status messages** for connection state, errors and results.
-
----
-
-## Model & Registry
-
-Preprocessing and model
-
-* Numeric features (`SeniorCitizen`, `tenure`, `MonthlyCharges`, `TotalCharges`): median imputation and standard scaling
-* Categorical features (15 columns): most-frequent imputation and one-hot encoding
-* Classifier: Logistic Regression (`max_iter=1000`, `random_state=80`)
-
-Registry
-
-* Registered model: `telco-churn`
-* Production alias: `champion`
-* Hosted on DagsHub's free MLflow server
-
----
-
-## Deployment Architecture
-
-```text
-GitHub (main)
-├── GitHub Actions   (tests, lint, build)
-├── Render           (FastAPI container, loads champion at startup)
-├── Vercel           (Next.js frontend)
-└── DagsHub          (MLflow tracking server and model registry)
-```
-
----
-
-## Configuration
-
-| Variable                   | Where            | Purpose                                              |
-| -------------------------- | ---------------- | ---------------------------------------------------- |
-| `MODEL_URI`                | backend          | `models:/telco-churn@champion`, a version, or a path |
-| `MLFLOW_TRACKING_URI`      | backend, trainer | MLflow server address                                |
-| `MLFLOW_TRACKING_USERNAME` | backend, trainer | DagsHub username                                     |
-| `MLFLOW_TRACKING_PASSWORD` | backend, trainer | DagsHub access token                                 |
-| `ALLOWED_ORIGINS`          | backend          | Comma-separated browser origins allowed by CORS      |
-| `RENDER_DEPLOY_HOOK_URL`   | trainer          | Optional: restart the API after promotion            |
-| `NEXT_PUBLIC_API_URL`      | frontend         | Base URL of the API                                  |
-
----
-
-## Current Limitations
+### Current limitations
 
 * No authentication or rate limiting on the API
 * Free-tier cold starts of roughly 30 to 60 seconds after 15 minutes of inactivity
@@ -498,6 +501,16 @@ GitHub (main)
 * Single model family (logistic regression) with no hyperparameter search
 * No frontend tests
 
-## Author
+### Roadmap
 
-**Saransh**
+Derived from the limitations above: authentication and rate limiting, prediction logging and drift monitoring, scheduled retraining, a hyperparameter search, frontend tests.
+
+## References
+
+- Telco Customer Churn dataset (7,043 customers, 19 input features).
+- MLflow (tracking and Model Registry), DagsHub, scikit-learn, FastAPI, Next.js, Render and Vercel documentation.
+- Author: Saransh.
+
+## License
+
+No license granted; all rights reserved.
