@@ -1,24 +1,43 @@
-# Python
-backend/.venv/
-.venv/
-venv/
+# Allowlist: ignore everything, then re-include only what is in the repo.
+/*
+!/.github/
+/.github/*
+!/.github/workflows/
+!/.gitignore
+!/backend/
+/backend/*
+!/backend/.dockerignore
+!/backend/.env.example
+!/backend/app/
+!/backend/Dockerfile
+!/backend/model/
+!/backend/pytest.ini
+!/backend/requirements-dev.txt
+!/backend/requirements.txt
+!/backend/tests/
+!/backend/training/
+/backend/training/*
+!/backend/training/notebooks/
+!/backend/training/requirements.txt
+!/backend/training/train.py
+!/frontend/
+/frontend/*
+!/frontend/.gitignore
+!/frontend/app/
+!/frontend/components/
+!/frontend/eslint.config.mjs
+!/frontend/lib/
+!/frontend/next.config.ts
+!/frontend/package-lock.json
+!/frontend/package.json
+!/frontend/public/
+!/frontend/tsconfig.json
+!/README.md
+!/render.yaml
+
+# Generated inside the allowed folders
 __pycache__/
 *.py[cod]
-.pytest_cache/
-
-# MLflow / training
-mlruns/
-mlartifacts/
-**/training/data/*.csv
-
-# Secrets
-.env
-.env.*
-*.env
-!.env.example
-
-# OS / editor
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
+.ipynb_checkpoints/
+node_modules/
+.next/
